@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>聰明錢系統監控</title>
+<style>
+/* ── 色彩：dataviz 參考調色盤（validate_palette.js 驗證通過） ───────────── */
+:root{
+  --page:#f9f9f7; --surface:#fcfcfb;
+  --ink:#0b0b0b; --ink2:#52514e; --muted:#898781;
+  --grid:#e1e0d9; --axis:#c3c2b7; --border:rgba(11,11,11,.10);
+  --accent:#2a78d6;
+  --pos:#008300; --neg:#e34948;            /* 月度 PnL 極性（marks） */
+  --pos-text:#006300; --neg-text:#d03b3b;  /* 極性文字 */
+  --st-good:#0ca30c; --st-warn:#fab219; --st-crit:#d03b3b; /* 狀態燈（固定） */
+  --f1:#86b6ef; --f2:#5598e7; --f3:#2a78d6; --f4:#1c5cab;  /* 漏斗序級藍 */
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --page:#0d0d0d; --surface:#1a1a19;
+    --ink:#ffffff; --ink2:#c3c2b7; --muted:#898781;
+    --grid:#2c2c2a; --axis:#383835; --border:rgba(255,255,255,.10);
+    --accent:#3987e5;
+    --pos:#008300; --neg:#e66767;
+    --pos-text:#0ca30c; --neg-text:#e66767;
+    --f1:#6da7ec; --f2:#3987e5; --f3:#256abf; --f4:#184f95;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--page);color:var(--ink);
+  font:15px/1.55 system-ui,-apple-system,"Segoe UI","Noto Sans TC",sans-serif;
+  -webkit-text-size-adjust:100%}
+.wrap{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+a{color:var(--accent)}
+h1{font-size:24px;margin:0 0 2px}
+h2{font-size:18px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+h2 .no{display:inline-flex;align-items:center;justify-content:center;
+  min-width:22px;height:22px;border-radius:6px;background:var(--accent);
+  color:#fff;font-size:13px;font-weight:600}
+h3{font-size:14px;margin:18px 0 8px;color:var(--ink2)}
+section{margin-top:22px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px}
+.stamp{color:var(--ink2);font-size:13px}
+.disclaimer{color:var(--muted);font-size:12px;margin-top:4px}
+.placeholder{border:1px dashed var(--axis);border-radius:10px;padding:22px;
+  text-align:center;color:var(--muted);background:var(--surface)}
+.note{color:var(--muted);font-size:12px;margin-top:8px}
+.small{font-size:12px;color:var(--ink2)}
+.mono{font-variant-numeric:tabular-nums}
+.addr{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--ink2);word-break:break-all}
+
+/* 證據閘門記分板 */
+.gates{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:8px}
+.gate{border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--surface)}
+.gate .g-head{font-weight:600;font-size:13px;display:flex;gap:6px;align-items:center}
+.gate .g-detail{font-size:12px;color:var(--ink2);margin-top:2px}
+
+/* 指標卡（stat tiles） */
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:8px}
+.tile{border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:var(--surface)}
+.tile .t-label{font-size:12px;color:var(--ink2)}
+.tile .t-value{font-size:21px;font-weight:600;margin-top:2px}
+.tile .t-sub{font-size:11px;color:var(--muted);margin-top:2px}
+.t-value.up{color:var(--pos-text)} .t-value.down{color:var(--neg-text)}
+
+/* 表格 */
+.table-scroll{overflow-x:auto;margin-top:8px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{color:var(--muted);font-weight:500;text-align:left;padding:6px 10px;
+  border-bottom:1px solid var(--grid);white-space:nowrap}
+td{padding:6px 10px;border-bottom:1px solid var(--grid);white-space:nowrap}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:none}
+
+/* 合計列（表內各列之和）＋重點提示框（沿用既有 token，不新增顏色系統） */
+tr.total td{font-weight:600;border-top:1px solid var(--axis);border-bottom:none}
+.callout{border:1px solid var(--border);border-left:4px solid var(--st-warn);
+  border-radius:8px;padding:10px 12px;background:var(--surface);
+  font-size:13px;margin-top:8px;white-space:normal}
+.callout b{color:var(--ink)}
+.vtag{display:inline-block;font-size:11px;color:var(--ink2);border:1px solid var(--axis);
+  border-radius:99px;padding:0 7px;font-variant-numeric:tabular-nums}
+
+/* 月度 PnL 圖 */
+.chart-box{position:relative;margin-top:8px}
+.chart-scroll{overflow-x:auto}
+.chart-box svg{display:block}
+.legend{display:flex;gap:16px;font-size:12px;color:var(--ink2);margin-top:6px;flex-wrap:wrap}
+.legend .key{display:inline-flex;align-items:center;gap:6px}
+.legend .key i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.tooltip{position:absolute;pointer-events:none;background:var(--surface);color:var(--ink);
+  border:1px solid var(--border);border-radius:6px;padding:5px 9px;font-size:12px;
+  box-shadow:0 2px 8px rgba(0,0,0,.15);display:none;z-index:5;white-space:nowrap}
+details.dtable{margin-top:8px;font-size:12px;color:var(--ink2)}
+details.dtable summary{cursor:pointer;color:var(--muted)}
+
+/* 漏斗流程圖 */
+.flow{display:flex;flex-direction:column;gap:0;margin-top:8px}
+.layer{border:1px solid var(--border);border-left:4px solid var(--accent);
+  border-radius:8px;padding:10px 14px;background:var(--surface)}
+.layer .l-title{font-weight:600;font-size:13px}
+.layer .l-badge{display:inline-block;font-size:11px;color:var(--ink2);
+  border:1px solid var(--axis);border-radius:99px;padding:0 8px;margin-left:8px}
+.layer ul{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--ink2)}
+.layer li{margin:2px 0}
+.stars{color:var(--muted);letter-spacing:1px;white-space:nowrap}
+.flow-arrow{text-align:center;color:var(--muted);font-size:13px;line-height:1.6}
+
+/* 漏斗計數條（序級藍 ramp，直接標示計數） */
+.fbars{margin-top:10px;display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:center}
+.fbars .fb-label{font-size:12px;color:var(--ink2);white-space:nowrap}
+.fbars .fb-track{height:16px;position:relative}
+.fbars .fb-bar{height:16px;border-radius:0 4px 4px 0;min-width:3px}
+.fbars .fb-count{font-size:12px;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+
+/* 系統狀態燈：色點＋文字標籤（不靠顏色單獨傳達） */
+.dot{display:inline-block;width:10px;height:10px;border-radius:99px;margin-right:6px;vertical-align:baseline}
+.st-good .dot{background:var(--st-good)} .st-warn .dot{background:var(--st-warn)}
+.st-crit .dot{background:var(--st-crit)} .st-miss .dot{background:var(--st-crit)}
+.st-label{font-size:13px;white-space:nowrap}
+
+footer{margin-top:32px;color:var(--muted);font-size:12px;border-top:1px solid var(--grid);padding-top:12px}
+@media (max-width:640px){
+  .wrap{padding:14px 10px 40px}
+  h1{font-size:20px}
+  .tiles{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>聰明錢系統監控</h1>
+  <div class="stamp">產生時間：<span id="generated-at">—</span></div>
+  <div class="disclaimer">純唯讀觀察・所有數據為公開鏈上/公開申報資料的時點快照・非投資建議。</div>
+</header>
+
+<section id="sec-hl">
+  <h2><span class="no">1</span>HL 持續贏家追蹤（Hyperliquid）</h2>
+  <div class="card" id="hl-body">
+    <noscript><p>本頁需要 JavaScript 渲染數據。</p></noscript>
+  </div>
+</section>
+
+<section id="sec-us">
+  <h2><span class="no">2</span>美股 Form 4 漏斗</h2>
+  <div class="card">
+    <h3 style="margin-top:0">方法論：三層漏斗（負面硬關卡＋正面等權評分）</h3>
+    <div class="flow">
+      <div class="layer" style="border-left-color:var(--f2)">
+        <div class="l-title">第一層｜事件資格關卡<span class="l-badge">進場券</span></div>
+        <ul>
+          <li>Form 4 自主買入（排除 10b5-1 計畫單）＋ 7 日內 ≥2 名內部人集群 <span class="stars">★★★</span></li>
+          <li>申報人含 opportunistic 型（排除規律交易的 routine 型） <span class="stars">★★★</span></li>
+        </ul>
+      </div>
+      <div class="flow-arrow">▼</div>
+      <div class="layer" style="border-left-color:var(--f3)">
+        <div class="l-title">第二層｜否決關卡<span class="l-badge">一票否決</span></div>
+        <ul>
+          <li>可交易性：日均量下限（保留小市值 alpha 帶）</li>
+          <li>操縱/災難紅旗：M-Score 級操縱嫌疑、退市/訴訟窗口</li>
+          <li>內部人同窗口大額賣出對沖（訊號自相矛盾）</li>
+        </ul>
+      </div>
+      <div class="flow-arrow">▼</div>
+      <div class="layer" style="border-left-color:var(--f4)">
+        <div class="l-title">第三層｜等權評分排名取前 N<span class="l-badge">0–2 分等權加總</span></div>
+        <ul>
+          <li>集群人數與金額佔薪酬比 <span class="stars">★★★</span></li>
+          <li>買方職位：CFO/高管 &gt; 董事 <span class="stars">★★</span></li>
+          <li>市值帶：微型/小型 &gt; 中大型 <span class="stars">★★</span></li>
+          <li>13F 慢錢共振（低週轉價值型管理人同時持有） <span class="stars">★★</span></li>
+          <li>買入相對股價位置（下跌後買入 &gt; 高位加碼） <span class="stars">★</span></li>
+          <li>持有模式：慢跟 1–12 個月、限價分批</li>
+        </ul>
+      </div>
+    </div>
+    <div class="note">掃描排程：每日 UTC 03:30（美東申報日結束後）。</div>
+    <div id="us-data"></div>
+  </div>
+</section>
+
+<section id="sec-tw">
+  <h2><span class="no">3</span>台股漏斗（投信 × 營收動能）</h2>
+  <div class="card">
+    <h3 style="margin-top:0">方法論：三層漏斗（負面硬關卡＋正面等權評分）</h3>
+    <div class="flow">
+      <div class="layer" style="border-left-color:var(--f2)">
+        <div class="l-title">第一層｜事件資格關卡<span class="l-badge">進場券</span></div>
+        <ul>
+          <li>投信買超（首次買超或連續 ≥3 日） <span class="stars">★★</span>——須與第三層營收動能同時成立才入池</li>
+        </ul>
+      </div>
+      <div class="flow-arrow">▼</div>
+      <div class="layer" style="border-left-color:var(--f3)">
+        <div class="l-title">第二層｜否決關卡<span class="l-badge">一票否決</span></div>
+        <ul>
+          <li>董監事申讓申報 <span class="stars">★★★</span></li>
+          <li>董監質押比 &gt;50% <span class="stars">★★★</span></li>
+          <li>1 月作帳反轉窗口 <span class="stars">★★</span></li>
+          <li>處置股/警示股/流動性下限</li>
+        </ul>
+      </div>
+      <div class="flow-arrow">▼</div>
+      <div class="layer" style="border-left-color:var(--f4)">
+        <div class="l-title">第三層｜等權評分排名取前 N<span class="l-badge">等權加總</span></div>
+        <ul>
+          <li>月營收動能：YoY 加速幅度 <span class="stars">★★★</span></li>
+          <li>投信買超強度：金額/市值比、連續天數 <span class="stars">★★</span></li>
+          <li>市值帶：小型股（投信認養效應帶） <span class="stars">★★</span></li>
+          <li>董監申報增持 <span class="stars">★</span></li>
+          <li>外資同向（僅加分參考） <span class="stars">★</span></li>
+        </ul>
+      </div>
+    </div>
+    <div class="note">掃描排程：每日台北 17:45＋每月 10/11 加掃（月營收申報後）。</div>
+    <div id="tw-data"></div>
+  </div>
+</section>
+
+<section id="sec-status">
+  <h2><span class="no">4</span>系統狀態板</h2>
+  <div class="card">
+    <div class="table-scroll">
+      <table id="status-table">
+        <thead><tr>
+          <th>管線</th><th>內容</th><th>排程</th><th>最後數據</th><th>資料齡</th><th>狀態</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note">狀態燈規則：資料齡 &lt;48h 綠（正常）、48–96h 黃（遲滯）、&gt;96h 紅（停擺）、缺檔紅（缺檔/建置中）。資料齡以你開啟本頁的當下計算——本頁若停止更新，「monitor-build」自己也會轉紅。</div>
+  </div>
+</section>
+
+<footer>
+  本頁由 <code>projects/monitor/build_monitor.py</code> 聚合各管線公開產出自動產生（每日兩班）。
+  所有內容為公開鏈上數據、公開申報資料與已發表文獻方法論之彙整，僅供觀察研究，非投資建議。
+</footer>
+
+</div>
+
+<script id="monitor-data" type="application/json">{"generated_at":"2026-12-03T12:36:50+00:00","hl":{"available":true,"address":"0x8bae3527e5a33fa0cf184f37bc112d071463ab6d","label":"scan-best-candidate-9M-lowdd","classification":"blowup_risk","snapshot_date":"2026-12-02","position_value":6011.39,"unrealized_pnl":-2411.01,"metrics":{"total_pnl":12785461.53,"peak_pnl":12817399.6,"max_drawdown_pct":0.0554,"current_drawdown_pct":0.0025,"profit_factor":3.117,"realized_win_rate":0.521,"avg_win":2486.75,"avg_loss":866.3,"avg_hold_hours":460.276,"n_events_last_30d":14,"median_event_notional":898926.47,"account_value":2022.38,"n_fills_truncated":true,"positive_month_ratio":0.778,"current_max_leverage":3.0,"has_extreme_leverage":false,"n_liquidations":83,"span_days":503.8},"monthly_pnl":{"2025-07":-73180.55,"2025-08":-34288.37,"2025-09":-8212.34,"2025-10":1435708.48,"2025-11":2045437.87,"2025-12":930544.52,"2026-01":638177.85,"2026-02":519822.91,"2026-03":1413004.59,"2026-04":1924051.99,"2026-05":106203.52,"2026-06":-253202.61,"2026-07":1066691.25,"2026-08":1556583.85,"2026-09":255010.91,"2026-10":934929.77,"2026-11":327647.7,"2026-12":530.19},"positions":[{"coin":"APEX","side":"long","leverage_value":3.0,"leverage_type":"cross","position_value":6011.39442,"entry_px":0.18022,"unrealized_pnl":-2411.00706,"venue":"原生"}],"positions_source":"dossier","positions_date":"2026-12-02","monthly_range":"2025-07 ～ 2026-12","venues":{"available":true,"rows":[{"id":"native","kind":"native","name":"原生永續 dex","account_value":2022.38,"n_positions":1,"notional":6015.6,"share":0.000631770908606262},{"id":"spot","kind":"spot","name":"現貨 spot","account_value":3199106.34,"n_positions":3,"notional":null,"share":0.9993682290913938}],"zero_venues":["abcd","cash","flx","hyna","io","km","mkts","para","vntl","xyz"],"diagnostic_date":"2026-12-02","sources":["diagnostic","dossier"],"spot_estimated":true,"total_usd_diagnostic":3201137.59,"total_usd":3201128.7199999997,"native_usd":2022.38,"builder_usd":0.0,"spot_usd":3199106.34,"non_native_usd":3199106.34,"non_native_share":0.9993682290913938,"n_positions_total":1,"notional_total":6015.6,"n_builder_dexs":10,"non_native_alert":"主要活動不在原生 dex：非原生資金（builder dex ＋ 現貨）$3,199,106 占總資產 $3,201,129 的 99.9%。只查原生永續 dex（不帶 dex 參數的 clearinghouseState）會看成「無持倉、$0 淨值」。"},"flows":{"available":true,"date":"2026-12-02","window_days":45,"cross_layer_usd":1800000.0,"cross_layer_n":2,"external_out_usd":0.0,"external_out_n":0,"unknown_usd":0.0,"internal_usd":0.0,"vault_out_usd":0.0,"ledger_n":2,"by_type":{"send":2},"days_since_last_fill":11.53,"last_fill_iso":"2026-11-21T05:09:54.605000+00:00","n_fills_7d":0,"fills_by_venue":{"builder:xyz":1402,"native":598},"verdict":"同地址換戰場（builder dex/現貨）｜⚠️ 資本外移中","fills_total":2000,"fills_non_native":1402,"fills_non_native_share":0.701},"positions_notional":6011.39442,"positions_unrealized_pnl":-2411.00706,"timeline_days":144,"timeline_rows":145,"shadow":{"available":true,"date":"2026-12-03","started_utc":"2026-12-03T00:44:59+00:00","main_market":"xyz:NVDA","roundtrip_1k_pct":0.0066,"polls":331,"n_targets":6,"new_fills_detected":0,"degradation_n":0},"scan":{"available":true,"date":"2026-12-02","generated_at":"2026-12-02T17:59:43.971044+00:00","verdict":"consistent_winner 0 個，其中 followable 0 個（本次掃描未發現可跟的方向性贏家）","followable_count":0,"classification_counts":{"blowup_risk":19,"choppy":10,"wash_suspect":2}},"fills_history":{"available":true,"generated_at":"2026-12-02T18:13:45Z","n_fills_total":4754,"span_days":113.2,"earliest_fill":"2026-07-31T00:36Z","latest_fill":"2026-11-21T05:09Z","is_high_frequency":false,"retention_days":180,"overall":{"n_round_trips":21,"win_rate":0.7142857142857143,"net_pnl":2150619.0031390004,"profit_factor":9.51647322361948,"payoff_ratio":3.806589289447792,"avg_win":160209.57361253336,"avg_loss":42087.43350816667,"best_win":550526.8064380002,"worst_loss":-117494.12238200002,"worst_loss_share_of_profit":0.048891844073421564,"n_open_positions":1,"open_positions_realized_pnl":320501.52,"carry_in_pnl":118183.44},"by_dex":{"native":{"n_round_trips":10,"win_rate":0.9,"net_pnl":2039768.8929840005,"profit_factor":18.360603676431147,"payoff_ratio":2.0400670751590164,"avg_win":239695.89059622228,"avg_loss":117494.12238200002,"best_win":550526.8064380002,"worst_loss":-117494.12238200002,"worst_loss_share_of_profit":0.054464440147121325,"n_open_positions":1,"open_positions_realized_pnl":320501.52,"carry_in_pnl":1274.06},"para":{"n_round_trips":1,"win_rate":1.0,"net_pnl":62913.096228999995,"profit_factor":999.0,"payoff_ratio":null,"avg_win":62913.096228999995,"avg_loss":null,"best_win":62913.096228999995,"worst_loss":null,"worst_loss_share_of_profit":null,"n_open_positions":0,"open_positions_realized_pnl":0,"carry_in_pnl":0},"xyz":{"n_round_trips":10,"win_rate":0.5,"net_pnl":47937.013925999956,"profit_factor":1.3550088424422897,"payoff_ratio":1.3550088424422897,"avg_win":36593.4985186,"avg_loss":27006.095733400005,"best_win":95757.92773,"worst_loss":-101861.331762,"worst_loss_share_of_profit":0.5567181924965454,"n_open_positions":0,"open_positions_realized_pnl":0,"carry_in_pnl":116909.38}}},"gates":[{"name":"持續贏家","status":"fail","detail":"分類 blowup_risk・正月比率 77.8%・最大回撤 5.5%"},{"name":"頻率","status":"pass","detail":"30 日事件 14 次・中位名目 $898,926"},{"name":"持倉","status":"pass","detail":"目前 1 檔・平均持有 460h"},{"name":"槓桿","status":"pass","detail":"目前 3.0x・清算 83 次"},{"name":"深度","status":"pass","detail":"主力 xyz:NVDA $1k 往返 0.0066%"},{"name":"劣化","status":"pending","detail":"實測劣化樣本 0 筆（需 ≥20）——多班累積中"},{"name":"前瞻","status":"pass","detail":"timeline 觀測 144 日"}]},"poly":{"available":true,"label":"sports-syndicate-11M-winner","classification":"insufficient_data","classifier_reasons":["無 PnL 曲線且無可用交易紀錄"],"snapshot_date":"2026-12-02","total_pnl":null,"recent_30d_pnl":null,"best_month_pnl":null,"positive_month_ratio":null,"max_drawdown_pct":null,"span_days":null,"active_months":0,"n_trades":0,"trades_per_month":null,"activity_truncated":false,"top_category":null,"top_category_share":null,"watchlist_total":16,"watchlist_active":0,"lag_median":null,"lag_p90":null,"fillable_ratio":null,"followability":{"verdict":"not_followable","reasons":["成交間隔中位數約 3 秒（多數是它掛在多場進行中比賽的限價單被分批吃掉），逐筆跟單人工上不可行","它主要當 maker 賺價差＋返佣（價差窄且盤口新鮮的 14,720 筆裡只有 18% 成交在 ask 或以上），還常同場買兩邊調庫存；跟單者只能晚約 20 秒在 ask 側吃單，等於付掉它賺的價差、拿不到返佣，跟到的多半是它被人挑走的成交，只跟一邊還會變成沒對沖的裸部位","市場深度只驗證過 $50 固定跟單規模（最佳價可成交率查無實測），但此錢包近 8 成美金曝險集中在 $500 以上大單，這個規模的可成交率目前查無實測","跟單損益模擬（copy_sim）連續多次自我標記不可靠：activity API 上限 1,500 筆，以這種成交速度換算，永遠湊不到可靠所需的 72 小時觀察窗——是架構限制，不是樣本不足的暫時問題"]}},"us_funnel":{"available":true,"generated_at":"2026-12-03T02:55:50.173911+00:00","funnel_stats":{"raw_filings":0,"qualified_events":0,"post_veto":0,"final_candidates":0},"candidates":[],"performance":{"updated_at":"2026-12-03T02:56:18.776845+00:00","positions":[{"ticker":"EWSB","signal_date":"2026-07-08","entry_price_ref":10.0,"current_price":11.5,"status":"tracking","returns":{"1w":0.095,"1m":0.0285,"3m":0.016,"6m":null,"12m":null}},{"ticker":"TSM","signal_date":"2026-07-09","entry_price_ref":76.62,"current_price":370.6099853515625,"status":"tracking","returns":{"1w":4.3477,"1m":4.4616,"3m":4.9774,"6m":null,"12m":null}},{"ticker":"ENR","signal_date":"2026-07-09","entry_price_ref":20.5278,"current_price":27.920000076293945,"status":"tracking","returns":{"1w":0.0055,"1m":0.0678,"3m":0.0444,"6m":null,"12m":null}},{"ticker":"VII","signal_date":"2026-07-08","entry_price_ref":10.0,"current_price":9.869999885559082,"status":"tracking","returns":{"1w":-0.017,"1m":-0.019,"3m":-0.017,"6m":null,"12m":null}},{"ticker":"UUUU","signal_date":"2026-07-09","entry_price_ref":13.0603,"current_price":6.440000057220459,"status":"tracking","returns":{"1w":-0.1065,"1m":0.0942,"3m":-0.2389,"6m":null,"12m":null}},{"ticker":"YPF","signal_date":"2026-07-06","entry_price_ref":45.4912,"current_price":34.119998931884766,"status":"tracking","returns":{"1w":0.0881,"1m":0.0699,"3m":0.1264,"6m":null,"12m":null}},{"ticker":"TURB","signal_date":"2026-07-06","entry_price_ref":1.1252,"current_price":0.7400000095367432,"status":"tracking","returns":{"1w":0.4309,"1m":0.2798,"3m":-0.0668,"6m":null,"12m":null}},{"ticker":"VFLEX","signal_date":"2026-07-07","entry_price_ref":27.66,"current_price":27.65999984741211,"status":"tracking","returns":{"1w":-0.0011,"1m":-0.0025,"3m":0.013,"6m":null,"12m":null}},{"ticker":"BBASX","signal_date":"2026-07-09","entry_price_ref":9.99,"current_price":11.380000114440918,"status":"tracking","returns":{"1w":0.0701,"1m":0.1151,"3m":0.1391,"6m":null,"12m":null}},{"ticker":"FTECX","signal_date":"2026-07-07","entry_price_ref":9.42,"current_price":9.34000015258789,"status":"tracking","returns":{"1w":0.0021,"1m":-0.0011,"3m":-0.0042,"6m":null,"12m":null}},{"ticker":"HTO","signal_date":"2026-07-08","entry_price_ref":62.03,"current_price":59.52000045776367,"status":"tracking","returns":{"1w":0.01,"1m":0.0102,"3m":-0.0653,"6m":null,"12m":null}},{"ticker":"JCTC","signal_date":"2026-07-08","entry_price_ref":2.5128,"current_price":2.75,"status":"tracking","returns":{"1w":0.0705,"1m":0.2496,"3m":0.1939,"6m":null,"12m":null}},{"ticker":"PFBX","signal_date":"2026-07-06","entry_price_ref":21.25,"current_price":24.0,"status":"tracking","returns":{"1w":0.0118,"1m":0.0824,"3m":0.1318,"6m":null,"12m":null}},{"ticker":"WRAP","signal_date":"2026-07-09","entry_price_ref":1.1,"current_price":1.350000023841858,"status":"tracking","returns":{"1w":0.9909,"1m":0.6636,"3m":0.3364,"6m":null,"12m":null}},{"ticker":"SWZ","signal_date":"2026-07-07","entry_price_ref":5.9365,"current_price":5.78000020980835,"status":"tracking","returns":{"1w":-0.0045,"1m":0.0006,"3m":-0.023,"6m":null,"12m":null}},{"ticker":"BOLD","signal_date":"2026-07-08","entry_price_ref":2.4797,"current_price":2.680000066757202,"status":"tracking","returns":{"1w":-0.0039,"1m":0.1655,"3m":0.0646,"6m":null,"12m":null}}]},"meta":{"fetch":{"ran_at":"2026-12-03T02:50:25.621341+00:00","days_scanned":8,"days_fetched":0,"days_skipped_cached":0,"raw_filings":0,"parse_failed":0,"requests_ok":0,"requests_failed":8,"elapsed_sec":324.4,"endpoint_health":[{"name":"daily-index 2026-12-03","url":"https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/form.20261203.idx","ok":false,"status":403,"error":"HTTP 403; body=<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta http-e","elapsed_sec":40.69},{"name":"daily-index 2026-12-02","url":"https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/form.20261202.idx","ok":false,"status":403,"error":"HTTP 403; body=<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta http-e","elapsed_sec":40.36},{"name":"daily-index 2026-12-01","url":"https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/form.20261201.idx","ok":false,"status":403,"error":"HTTP 403; body=<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta http-e","elapsed_sec":40.47},{"name":"daily-index 2026-11-30","url":"https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/form.20261130.idx","ok":false,"status":403,"error":"HTTP 403; body=<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta http-e","elapsed_sec":40.33},{"name":"daily-index 2026-11-27","url":"https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/form.20261127.idx","ok":false,"status":403,"error":"HTTP 403; body=<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta http-e","elapsed_sec":40.33},{"name":"daily-index 2026-11-26","url":"https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/form.20261126.idx","ok":false,"status":403,"error":"HTTP 403; body=<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta http-e","elapsed_sec":40.38},{"name":"daily-index 2026-11-25","url":"https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/form.20261125.idx","ok":false,"status":403,"error":"HTTP 403; body=<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta http-e","elapsed_sec":40.32},{"name":"daily-index 2026-11-24","url":"https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/form.20261124.idx","ok":false,"status":403,"error":"HTTP 403; body=<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta http-e","elapsed_sec":40.32}],"errors":["2026-12-03 索引抓取失敗（status=403）","2026-12-02 索引抓取失敗（status=403）","2026-12-01 索引抓取失敗（status=403）","2026-11-30 索引抓取失敗（status=403）","2026-11-27 索引抓取失敗（status=403）","2026-11-26 索引抓取失敗（status=403）","2026-11-25 索引抓取失敗（status=403）","2026-11-24 索引抓取失敗（status=403）"]},"updated_at":"2026-12-03T02:56:18.777863+00:00","funnel":{"ran_at":"2026-12-03T02:55:50.174226+00:00","days_loaded":0,"funnel_stats":{"raw_filings":0,"qualified_events":0,"post_veto":0,"final_candidates":0},"veto_counts":{"penny":0,"sell_offset":0,"illiquid":0,"fund_issuer":0,"routine_wave":0},"skipped_checks":[],"requests_ok":0,"requests_failed":0,"price_source_stats":{"stooq":{"ok":0,"failed":0},"yahoo":{"ok":0,"failed":0}},"price_sources":{},"mcap_source_stats":{"edgar":0,"yahoo":0,"none":0},"elapsed_sec":0.0,"endpoint_health":[],"errors":[]},"tracking":{"ran_at":"2026-12-03T02:56:18.777713+00:00","positions_total":16,"positions_new":0,"positions_updated":16,"price_failed":0,"requests_ok":32,"requests_failed":0,"price_source_stats":{"stooq":{"ok":0,"failed":16},"yahoo":{"ok":16,"failed":0}},"price_sources":{"EWSB":"yahoo","TSM":"yahoo","ENR":"yahoo","VII":"yahoo","UUUU":"yahoo","YPF":"yahoo","TURB":"yahoo","VFLEX":"yahoo","BBASX":"yahoo","FTECX":"yahoo","HTO":"yahoo","JCTC":"yahoo","PFBX":"yahoo","WRAP":"yahoo","SWZ":"yahoo","BOLD":"yahoo"},"elapsed_sec":28.5,"endpoint_health":[],"errors":["stooq EWSB: 回應非有效 CSV（No data？）","stooq TSM: 回應非有效 CSV（No data？）","stooq ENR: 回應非有效 CSV（No data？）","stooq VII: 回應非有效 CSV（No data？）","stooq UUUU: 回應非有效 CSV（No data？）","stooq YPF: 回應非有效 CSV（No data？）","stooq TURB: 回應非有效 CSV（No data？）","stooq VFLEX: 回應非有效 CSV（No data？）","stooq BBASX: 回應非有效 CSV（No data？）","stooq FTECX: 回應非有效 CSV（No data？）","stooq HTO: 回應非有效 CSV（No data？）","stooq JCTC: 回應非有效 CSV（No data？）","stooq PFBX: 回應非有效 CSV（No data？）","stooq WRAP: 回應非有效 CSV（No data？）","stooq SWZ: 回應非有效 CSV（No data？）","stooq BOLD: 回應非有效 CSV（No data？）"]}}},"tw_funnel":{"available":true,"generated_at":"2026-12-03T12:03:51Z","funnel_stats":{"raw_filings":243,"qualified_events":32,"post_veto":32,"final_candidates":15},"candidates":[{"ticker":"2455","company":"全新","score":5,"first_filing_date":"2026-11-26","entry_price_ref":337.0,"risk":null},{"ticker":"2316","company":"楠梓電","score":5,"first_filing_date":"2026-11-27","entry_price_ref":122.5,"risk":null},{"ticker":"2597","company":"潤弘","score":5,"first_filing_date":"2026-11-30","entry_price_ref":200.0,"risk":null},{"ticker":"9933","company":"中鼎","score":5,"first_filing_date":"2026-11-30","entry_price_ref":58.6,"risk":null},{"ticker":"2383","company":"台光電","score":4,"first_filing_date":"2026-11-25","entry_price_ref":4180.0,"risk":null},{"ticker":"2345","company":"智邦","score":4,"first_filing_date":"2026-11-25","entry_price_ref":1595.0,"risk":null},{"ticker":"3665","company":"貿聯-KY","score":4,"first_filing_date":"2026-11-12","entry_price_ref":1695.0,"risk":null},{"ticker":"3661","company":"世芯-KY","score":4,"first_filing_date":"2026-11-30","entry_price_ref":3930.0,"risk":null},{"ticker":"6670","company":"復盛應用","score":4,"first_filing_date":"2026-11-30","entry_price_ref":278.0,"risk":null},{"ticker":"2006","company":"東和鋼鐵","score":4,"first_filing_date":"2026-11-20","entry_price_ref":84.1,"risk":null},{"ticker":"2313","company":"華通","score":3,"first_filing_date":"2026-11-27","entry_price_ref":226.0,"risk":null},{"ticker":"2301","company":"光寶科","score":3,"first_filing_date":"2026-11-23","entry_price_ref":209.5,"risk":null},{"ticker":"1303","company":"南亞","score":3,"first_filing_date":"2026-11-25","entry_price_ref":254.0,"risk":null},{"ticker":"6285","company":"啟碁","score":3,"first_filing_date":"2026-11-25","entry_price_ref":208.5,"risk":null},{"ticker":"3443","company":"創意","score":3,"first_filing_date":"2026-12-03","entry_price_ref":6380.0,"risk":null}],"performance":{"updated_at":"2026-12-03T12:03:51Z","positions":[{"ticker":"8150","signal_date":"2026-07-13","entry_price_ref":117.0,"current_price":74.5,"status":"tracking","returns":{"1w":-0.0556,"1m":-0.1538,"3m":0.094,"6m":null,"12m":null}},{"ticker":"3167","signal_date":"2026-07-13","entry_price_ref":775.0,"current_price":671.0,"status":"tracking","returns":{"1w":-0.0116,"1m":-0.1806,"3m":0.3613,"6m":null,"12m":null}},{"ticker":"5434","signal_date":"2026-07-13","entry_price_ref":509.0,"current_price":434.0,"status":"tracking","returns":{"1w":0.1041,"1m":0.0255,"3m":0.1709,"6m":null,"12m":null}},{"ticker":"2356","signal_date":"2026-07-13","entry_price_ref":69.8,"current_price":42.0,"status":"tracking","returns":{"1w":-0.1619,"1m":-0.0673,"3m":-0.1762,"6m":null,"12m":null}},{"ticker":"6213","signal_date":"2026-07-13","entry_price_ref":385.0,"current_price":516.0,"status":"tracking","returns":{"1w":-0.1714,"1m":0.174,"3m":1.0935,"6m":null,"12m":null}},{"ticker":"2351","signal_date":"2026-07-13","entry_price_ref":200.0,"current_price":127.0,"status":"tracking","returns":{"1w":-0.1375,"1m":-0.1525,"3m":0.08,"6m":null,"12m":null}},{"ticker":"2637","signal_date":"2026-07-13","entry_price_ref":83.0,"current_price":89.3,"status":"tracking","returns":{"1w":-0.0434,"1m":0.0518,"3m":0.1855,"6m":null,"12m":null}},{"ticker":"2481","signal_date":"2026-07-13","entry_price_ref":213.0,"current_price":101.5,"status":"tracking","returns":{"1w":-0.2887,"1m":-0.3357,"3m":-0.1901,"6m":null,"12m":null}},{"ticker":"2441","signal_date":"2026-07-13","entry_price_ref":144.5,"current_price":99.4,"status":"tracking","returns":{"1w":-0.1246,"1m":-0.1419,"3m":-0.1211,"6m":null,"12m":null}},{"ticker":"8046","signal_date":"2026-07-13","entry_price_ref":1215.0,"current_price":733.0,"status":"tracking","returns":{"1w":-0.0535,"1m":-0.0535,"3m":0.214,"6m":null,"12m":null}},{"ticker":"6669","signal_date":"2026-07-13","entry_price_ref":5040.0,"current_price":1555.0,"status":"tracking","returns":{"1w":-0.0833,"1m":0.1766,"3m":-0.5556,"6m":null,"12m":null}},{"ticker":"3026","signal_date":"2026-07-13","entry_price_ref":1005.0,"current_price":418.0,"status":"tracking","returns":{"1w":-0.3134,"1m":-0.3572,"3m":-0.1274,"6m":null,"12m":null}},{"ticker":"2330","signal_date":"2026-07-13","entry_price_ref":2415.0,"current_price":2310.0,"status":"tracking","returns":{"1w":-0.0518,"1m":-0.0083,"3m":0.0559,"6m":null,"12m":null}},{"ticker":"2382","signal_date":"2026-07-13","entry_price_ref":373.5,"current_price":273.5,"status":"tracking","returns":{"1w":-0.1285,"1m":-0.1553,"3m":-0.1285,"6m":null,"12m":null}},{"ticker":"2313","signal_date":"2026-07-13","entry_price_ref":223.0,"current_price":226.0,"status":"tracking","returns":{"1w":-0.0493,"1m":-0.0516,"3m":0.1121,"6m":null,"12m":null}},{"ticker":"4961","signal_date":"2026-07-14","entry_price_ref":171.0,"current_price":176.0,"status":"tracking","returns":{"1w":-0.1082,"1m":0.0117,"3m":0.0409,"6m":null,"12m":null}},{"ticker":"4722","signal_date":"2026-07-14","entry_price_ref":247.0,"current_price":103.5,"status":"tracking","returns":{"1w":-0.1154,"1m":-0.1498,"3m":-0.1275,"6m":null,"12m":null}},{"ticker":"8081","signal_date":"2026-07-14","entry_price_ref":276.5,"current_price":222.0,"status":"tracking","returns":{"1w":-0.1555,"1m":-0.0307,"3m":-0.0524,"6m":null,"12m":null}},{"ticker":"5522","signal_date":"2026-07-14","entry_price_ref":66.1,"current_price":63.5,"status":"tracking","returns":{"1w":0.0151,"1m":-0.0469,"3m":-0.0802,"6m":null,"12m":null}},{"ticker":"3592","signal_date":"2026-07-14","entry_price_ref":255.5,"current_price":197.0,"status":"tracking","returns":{"1w":-0.1135,"1m":-0.0685,"3m":-0.0783,"6m":null,"12m":null}},{"ticker":"2887","signal_date":"2026-07-15","entry_price_ref":35.45,"current_price":33.9,"status":"tracking","returns":{"1w":-0.0212,"1m":0.0212,"3m":0.213,"6m":null,"12m":null}},{"ticker":"2337","signal_date":"2026-07-15","entry_price_ref":139.5,"current_price":71.0,"status":"tracking","returns":{"1w":-0.1183,"1m":-0.0215,"3m":-0.172,"6m":null,"12m":null}},{"ticker":"2344","signal_date":"2026-07-15","entry_price_ref":164.5,"current_price":114.0,"status":"tracking","returns":{"1w":-0.0547,"1m":0.076,"3m":0.0578,"6m":null,"12m":null}},{"ticker":"2006","signal_date":"2026-07-15","entry_price_ref":70.2,"current_price":84.1,"status":"tracking","returns":{"1w":0.0185,"1m":0.2165,"3m":0.2365,"6m":null,"12m":null}},{"ticker":"1303","signal_date":"2026-07-15","entry_price_ref":210.0,"current_price":254.0,"status":"tracking","returns":{"1w":-0.069,"1m":-0.1,"3m":0.4429,"6m":null,"12m":null}},{"ticker":"3037","signal_date":"2026-07-15","entry_price_ref":874.0,"current_price":759.0,"status":"tracking","returns":{"1w":-0.0561,"1m":0.1442,"3m":0.4359,"6m":null,"12m":null}},{"ticker":"2383","signal_date":"2026-07-15","entry_price_ref":4970.0,"current_price":4180.0,"status":"tracking","returns":{"1w":-0.0282,"1m":0.1449,"3m":0.2374,"6m":null,"12m":null}},{"ticker":"6414","signal_date":"2026-07-16","entry_price_ref":394.5,"current_price":318.5,"status":"tracking","returns":{"1w":0.2421,"1m":0.0317,"3m":0.0241,"6m":null,"12m":null}},{"ticker":"3653","signal_date":"2026-07-16","entry_price_ref":3280.0,"current_price":5155.0,"status":"tracking","returns":{"1w":0.0671,"1m":0.4802,"3m":1.1555,"6m":null,"12m":null}},{"ticker":"4961","signal_date":"2026-07-16","entry_price_ref":167.5,"current_price":176.0,"status":"tracking","returns":{"1w":-0.0179,"1m":-0.0239,"3m":0.0925,"6m":null,"12m":null}},{"ticker":"2059","signal_date":"2026-07-16","entry_price_ref":8500.0,"current_price":7165.0,"status":"tracking","returns":{"1w":-0.0441,"1m":0.4706,"3m":0.1771,"6m":null,"12m":null}},{"ticker":"3711","signal_date":"2026-07-16","entry_price_ref":683.0,"current_price":564.0,"status":"tracking","returns":{"1w":-0.0395,"1m":-0.0981,"3m":0.0937,"6m":null,"12m":null}},{"ticker":"3450","signal_date":"2026-07-17","entry_price_ref":480.0,"current_price":305.0,"status":"tracking","returns":{"1w":-0.0125,"1m":0.0625,"3m":-0.026,"6m":null,"12m":null}},{"ticker":"2409","signal_date":"2026-07-17","entry_price_ref":27.65,"current_price":25.9,"status":"tracking","returns":{"1w":-0.0506,"1m":-0.0669,"3m":0.2622,"6m":null,"12m":null}},{"ticker":"6409","signal_date":"2026-07-17","entry_price_ref":1020.0,"current_price":727.0,"status":"tracking","returns":{"1w":-0.0196,"1m":-0.0049,"3m":-0.1216,"6m":null,"12m":null}},{"ticker":"4551","signal_date":"2026-07-20","entry_price_ref":188.0,"current_price":130.0,"status":"tracking","returns":{"1w":-0.0213,"1m":-0.1303,"3m":-0.1277,"6m":null,"12m":null}},{"ticker":"2393","signal_date":"2026-07-20","entry_price_ref":66.5,"current_price":59.8,"status":"tracking","returns":{"1w":-0.006,"1m":-0.0361,"3m":0.0361,"6m":null,"12m":null}},{"ticker":"3017","signal_date":"2026-07-20","entry_price_ref":2200.0,"current_price":2830.0,"status":"tracking","returns":{"1w":0.0818,"1m":0.3795,"3m":0.5068,"6m":null,"12m":null}},{"ticker":"6770","signal_date":"2026-07-20","entry_price_ref":68.9,"current_price":52.8,"status":"tracking","returns":{"1w":-0.106,"1m":0.0116,"3m":-0.0232,"6m":null,"12m":null}},{"ticker":"8021","signal_date":"2026-07-20","entry_price_ref":454.5,"current_price":295.0,"status":"tracking","returns":{"1w":-0.1859,"1m":-0.1012,"3m":0.0869,"6m":null,"12m":null}}]},"meta":{"generated_at":"2026-12-03T12:03:51Z","market":"TW","pipeline":"tw-funnel","as_of_trading_day":"2026-12-03","endpoint_health":{"finmind_stock_info":{"ok":true,"status":200,"source":"finmind","dataset":"TaiwanStockInfo","rows":4406},"finmind_institutional":{"ok":false,"status":400,"source":"finmind","dataset":"TaiwanStockInstitutionalInvestorsBuySell","error":"{\"msg\":\"Your level is register. Please update your user level. Detail information:https://finmindtrade.com/analysis/#/Sponsor/sponsor\",\"status\":400,\"t"},"t86_openapi":{"ok":false,"status":200,"error":"Expecting value: line 1 column 1 (char 0)","url":"https://openapi.twse.com.tw/v1/fund/T86"},"t86_rwd":{"ok":true,"status":200,"url":"https://www.twse.com.tw/rwd/zh/fund/T86"},"finmind_price":{"ok":false,"status":400,"source":"finmind","dataset":"TaiwanStockPrice","error":"{\"msg\":\"Your level is register. Please update your user level. Detail information:https://finmindtrade.com/analysis/#/Sponsor/sponsor\",\"status\":400,\"t"},"stock_day_all":{"ok":true,"status":200,"url":"https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"},"finmind_month_revenue":{"ok":true,"source":"finmind","dataset":"TaiwanStockMonthRevenue","pool":66,"fetched":62,"errors":0},"company_basic":{"ok":true,"status":200,"url":"https://openapi.twse.com.tw/v1/opendata/t187ap03_L"},"punish_list":{"ok":true,"status":200,"url":"https://openapi.twse.com.tw/v1/announcement/punish"},"attention_list":{"ok":true,"status":200,"url":"https://openapi.twse.com.tw/v1/announcement/notice"},"pledge_t187ap11_L":{"ok":false,"status":200,"url":"https://openapi.twse.com.tw/v1/opendata/t187ap11_L","error":"回應可取但無設質/持股欄位——欄位假設不成立，質押否決不生效"}},"funnel_stats":{"raw_filings":243,"qualified_events":32,"post_veto":32,"final_candidates":15},"veto_reasons":{},"january_window_active":false,"degradations":["pledge_data_unavailable: 董監質押比取數失敗/欄位不符，質押否決不生效"],"todo_not_wired":["tpex_otc_not_wired: v0 只做上市（TWSE），上櫃 TPEx 未接線","director_transfer_not_wired: 董監申讓申報無 OpenAPI dataset（MOPS 無官方 API），否決關卡此項未接線"],"warnings":[],"notes":["純唯讀觀察，無下單；不構成投資建議","組合條件（投信買超×營收動能）唯一公開回測為 FinLab 樣本內 +33.9%/yr、MDD -45.5%——期望值不可直接引用，Phase 2 需 walk-forward 樣本外驗證"]}},"pipelines":[{"id":"poly-observer","name":"poly-observer","desc":"Polymarket 錢包每日快照＋分類","schedule":"每日 UTC 22:30（台北 06:30）","ts":"2026-12-02","precision":"date"},{"id":"poly-shadow","name":"poly-shadow","desc":"Polymarket 跟單延遲/深度實測（唯讀）","schedule":"每日三班 UTC 00:00 / 15:00 / 23:30","ts":"2026-12-02T20:26:28+00:00","precision":"datetime"},{"id":"hyper-observer","name":"hyper-observer","desc":"Hyperliquid 錢包每日快照＋全市場掃描","schedule":"每日 UTC 22:45（台北 06:45）","ts":"2026-12-02","precision":"date"},{"id":"hyper-shadow","name":"hyper-shadow","desc":"Hyperliquid 深度/劣化實測（唯讀）","schedule":"每日三班 UTC 02:30 / 10:30 / 18:30","ts":"2026-12-03T00:44:59+00:00","precision":"datetime"},{"id":"us-funnel","name":"us-funnel","desc":"美股 Form 4 三層漏斗掃描","schedule":"每日 UTC 03:30（美東申報日後）","ts":"2026-12-03T02:55:50.173911+00:00","precision":"datetime"},{"id":"tw-funnel","name":"tw-funnel","desc":"台股投信×營收三層漏斗掃描","schedule":"每日台北 17:45＋每月 10/11 加掃","ts":"2026-12-03T12:03:51Z","precision":"datetime"},{"id":"monitor-build","name":"monitor-build","desc":"本頁聚合建置","schedule":"每日兩班 UTC 04:15 / 10:15（美股班後/台股班後）","ts":"2026-12-03T12:36:50+00:00","precision":"datetime"}]}</script>
+<script>
+"use strict";
+var D = JSON.parse(document.getElementById('monitor-data').textContent);
+
+/* ── helpers ─────────────────────────────────────────────── */
+function esc(s){ return String(s==null?'—':s).replace(/[&<>"]/g, function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+function fmtUsd(v, digits){
+  if(v==null || isNaN(v)) return '—';
+  var sign = v<0 ? '-' : '';
+  var a = Math.abs(v);
+  if(a>=1e6) return sign+'$'+(a/1e6).toFixed(digits==null?2:digits)+'M';
+  if(a>=1e4) return sign+'$'+Math.round(a/1e3)+'K';
+  return sign+'$'+a.toLocaleString('en-US',{maximumFractionDigits:0});
+}
+function fmtUsdFull(v){ if(v==null||isNaN(v)) return '—';
+  return (v<0?'-':'')+'$'+Math.abs(v).toLocaleString('en-US',{maximumFractionDigits:0}); }
+function fmtPct(v, digits){ if(v==null||isNaN(v)) return '—';
+  return (v*100).toFixed(digits==null?1:digits)+'%'; }
+function fmtRet(v){ if(v==null||isNaN(v)) return '—';
+  return (v>0?'+':'')+(v*100).toFixed(1)+'%'; }
+function fmtNum(v){ return (v==null||isNaN(v)) ? '—' : Number(v).toLocaleString('en-US'); }
+function signedUsd(v){ if(v==null||isNaN(v)) return '—';
+  return (v>=0?'+':'')+fmtUsd(v); }
+function placeholderHTML(msg){
+  return '<div class="placeholder">'+esc(msg||'管線建置中——資料就緒後本區塊自動出現。')+'</div>'; }
+
+/* ── header stamp ────────────────────────────────────────── */
+(function(){
+  var t = new Date(D.generated_at);
+  document.getElementById('generated-at').textContent =
+    t.toISOString().replace('T',' ').slice(0,16)+' UTC（你的時區 '+
+    t.toLocaleString(undefined,{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})+'）';
+})();
+
+/* ── §1 HL 持續贏家 ──────────────────────────────────────── */
+(function(){
+  var el = document.getElementById('hl-body');
+  var hl = D.hl || {};
+  if(!hl.available){ el.innerHTML = placeholderHTML(hl.placeholder); return; }
+  var m = hl.metrics || {};
+  var html = '';
+  html += '<div class="small">追蹤對象 <span class="addr">'+esc(hl.address)+'</span>'
+        + '（標籤：'+esc(hl.label)+'・分類：'+esc(hl.classification)+'・快照 '+esc(hl.snapshot_date)+'）</div>';
+
+  /* 證據閘門記分板 */
+  html += '<h3>證據閘門記分板</h3><div class="gates">';
+  var ICON = {pass:'✅', pending:'⏳', fail:'❌', unknown:'❓'};
+  (hl.gates||[]).forEach(function(g){
+    html += '<div class="gate"><div class="g-head">'+(ICON[g.status]||ICON.unknown)+' '+esc(g.name)+'</div>'
+          + '<div class="g-detail">'+esc(g.detail)+'</div></div>';
+  });
+  html += '</div>';
+
+  /* 關鍵指標 */
+  html += '<h3>關鍵指標</h3><div class="tiles">';
+  function tile(label, value, sub, cls){
+    html += '<div class="tile"><div class="t-label">'+esc(label)+'</div>'
+          + '<div class="t-value'+(cls?' '+cls:'')+'">'+value+'</div>'
+          + (sub?'<div class="t-sub">'+esc(sub)+'</div>':'')+'</div>';
+  }
+  tile('總 PnL（全期）', esc(fmtUsd(m.total_pnl)), '峰值 '+fmtUsd(m.peak_pnl), m.total_pnl>=0?'up':'down');
+  tile('最大回撤', esc(fmtPct(m.max_drawdown_pct)), '目前回撤 '+fmtPct(m.current_drawdown_pct));
+  tile('Profit factor', m.profit_factor==null?'—':esc(m.profit_factor.toFixed(1)),
+       m.n_fills_truncated ? 'fills 截斷樣本、低信心參考' : null);
+  tile('已實現勝率', esc(fmtPct(m.realized_win_rate)), '平均贏 '+fmtUsd(m.avg_win)+'／輸 '+fmtUsd(m.avg_loss));
+  tile('平均持倉時間', m.avg_hold_hours==null?'—':esc(m.avg_hold_hours.toFixed(0))+' h',
+       m.avg_hold_hours==null?null:'約 '+(m.avg_hold_hours/24).toFixed(1)+' 天');
+  tile('30 日事件數', esc(fmtNum(m.n_events_last_30d)), '事件中位名目 '+fmtUsd(m.median_event_notional));
+  var vn = hl.venues || {};
+  tile('帳戶淨值（原生永續）', esc(fmtUsd(m.account_value)),
+       (vn.available && vn.total_usd!=null)
+         ? '多場所合計 '+fmtUsd(vn.total_usd)+'（見下方資金分布）'
+         : '持倉名目 '+fmtUsd(hl.positions_notional!=null ? hl.positions_notional
+                                                        : hl.position_value));
+  var multiPos = hl.positions_source==='diagnostic';
+  var upnl = multiPos ? hl.positions_unrealized_pnl : hl.unrealized_pnl;
+  tile(multiPos ? '未實現 PnL（多場所）' : '未實現 PnL', esc(signedUsd(upnl)),
+       multiPos ? '含 builder dex・診斷 '+esc(hl.positions_date) : null,
+       (upnl||0)>=0?'up':'down');
+  html += '</div>';
+
+  /* 資金分布（多場所） */
+  html += renderVenues(vn);
+
+  /* 目前持倉 */
+  var pos = hl.positions || [];
+  html += '<h3>目前持倉（'+pos.length+' 檔）</h3>';
+  if(hl.positions_source==='diagnostic'){
+    html += '<div class="small" style="color:var(--muted)">'
+          + '每日 dossier 的 open_positions 只涵蓋原生永續 dex（本日為空）；'
+          + '以下改用診斷資料（'+esc(hl.positions_date)+'）的多場所持倉。</div>';
+  }
+  if(pos.length){
+    html += '<div class="table-scroll"><table><thead><tr>'
+          + '<th>幣種</th><th>場所</th><th>方向</th><th class="num">槓桿</th><th class="num">名目 USD</th>'
+          + '<th class="num">入場價</th><th class="num">未實現 PnL</th></tr></thead><tbody>';
+    pos.forEach(function(p){
+      var up = (p.unrealized_pnl||0)>=0;
+      html += '<tr><td>'+esc(p.coin)+'</td>'
+            + '<td><span class="vtag">'+esc(p.venue||'原生')+'</span></td>'
+            + '<td>'+esc(p.side==='long'?'做多':(p.side==='short'?'做空':p.side))+'</td>'
+            + '<td class="num">'+esc(p.leverage_value)+'x '+esc(p.leverage_type||'')+'</td>'
+            + '<td class="num">'+esc(fmtUsdFull(p.position_value))+'</td>'
+            + '<td class="num">'+esc(p.entry_px)+'</td>'
+            + '<td class="num" style="color:var(--'+(up?'pos':'neg')+'-text)">'+esc(signedUsd(p.unrealized_pnl))+'</td></tr>';
+    });
+    html += '</tbody></table></div>';
+  } else { html += '<div class="small">目前無持倉。</div>'; }
+
+  /* 資金流動（僅在有診斷資料時出現） */
+  html += renderFlows(hl.flows || {});
+
+  /* 部位回合表現（依場所，每日成交歷史累積） */
+  html += renderRoundTrips(hl.fills_history || {});
+
+  /* 月度 PnL 圖 */
+  html += '<h3>月度 PnL</h3><div class="chart-box"><div class="chart-scroll" id="hl-chart"></div>'
+        + '<div class="tooltip" id="hl-tip"></div>'
+        + '<div class="legend"><span class="key"><i style="background:var(--pos)"></i>單月獲利</span>'
+        + '<span class="key"><i style="background:var(--neg)"></i>單月虧損</span>'
+        + '<span class="key" style="color:var(--muted)">'+esc(hl.monthly_range||'')+'</span></div>'
+        + '<details class="dtable"><summary>檢視數據表</summary><div class="table-scroll" id="hl-chart-table"></div></details>'
+        + '</div>';
+
+  /* 影子深度摘要 */
+  var sh = hl.shadow || {};
+  html += '<h3>影子深度實測摘要（唯讀）</h3>';
+  if(sh.available){
+    html += '<div class="small">'
+      + '主力市場 <b>'+esc(sh.main_market)+'</b>：$1k 往返成本 <b>'+esc(fmtPct(sh.roundtrip_1k_pct/100, 3))+'</b>'
+      + '（快照 walk-the-book 估算）・本班輪詢 '+esc(fmtNum(sh.polls))+' 次、失敗 0'
+      + '・監測標的 '+esc(sh.n_targets)+' 個・本班新成交 '+esc(fmtNum(sh.new_fills_detected))+' 筆'
+      + (sh.new_fills_detected===0?'（劣化樣本累積中，低頻標的單班零成交屬預期）':'')
+      + '・採樣 '+esc(sh.date)+'</div>';
+  } else {
+    html += '<div class="small" style="color:var(--muted)">影子數據缺失——'+esc(sh.placeholder||'待下一班採樣')+'</div>';
+  }
+
+  /* 掃描裁決 */
+  var sc = hl.scan || {};
+  html += '<h3>掃描裁決（全市場複掃）</h3>';
+  if(sc.available){
+    var cc = sc.classification_counts || {};
+    var chips = Object.keys(cc).map(function(k){ return esc(k)+' '+esc(cc[k]); }).join('・');
+    html += '<div class="small">'+esc(sc.verdict)+'<br><span style="color:var(--muted)">分類分佈：'+chips+'（'+esc(sc.date)+'）</span></div>';
+  } else {
+    html += '<div class="small" style="color:var(--muted)">掃描報告缺失。</div>';
+  }
+
+  /* Polymarket 追蹤（旗艦錢包深度檢視） */
+  html += renderPolyFollowability(D.poly || {});
+
+  el.innerHTML = html;
+  if(hl.monthly_pnl) renderMonthly('hl-chart','hl-tip','hl-chart-table', hl.monthly_pnl);
+})();
+
+/* ── 資金分布（多場所）───────────────────────────────────────
+   HIP-3 builder dex 與現貨掛在**同一個錢包地址**下（不是另一個錢包）。
+   只查原生永續 dex 會看成「無持倉、$0 淨值」——本表把分布攤開。
+   任何欄位缺失 → 顯示「—」；整區資料缺失 → 隱藏（舊格式 dossier 相容）。 */
+function renderVenues(vn){
+  if(!vn || !vn.available) return '';
+  var html = '<h3>資金分布（多場所・同一錢包地址）</h3>';
+  if(vn.non_native_alert){
+    html += '<div class="callout"><b>⚠︎ '+esc(vn.non_native_alert)+'</b></div>';
+  }
+  html += '<div class="table-scroll"><table><thead><tr>'
+        + '<th>場所</th><th class="num">帳戶淨值 USD</th><th class="num">未平倉數</th>'
+        + '<th class="num">名目 USD</th><th class="num">占總資產 %</th>'
+        + '</tr></thead><tbody>';
+  (vn.rows||[]).forEach(function(r){
+    var name = r.kind==='spot'
+      ? '現貨 spot'+(vn.spot_estimated?'（含估算）':'')
+      : (r.kind==='native' ? '原生永續 dex' : 'builder dex '+r.id);
+    html += '<tr><td>'+esc(name)+'</td>'
+          + '<td class="num">'+esc(fmtUsdFull(r.account_value))+'</td>'
+          + '<td class="num">'+esc(r.n_positions==null?'—':fmtNum(r.n_positions))+'</td>'
+          + '<td class="num">'+(r.notional==null?'—':esc(fmtUsdFull(r.notional)))+'</td>'
+          + '<td class="num">'+esc(fmtPct(r.share))+'</td></tr>';
+  });
+  html += '<tr class="total"><td>合計</td>'
+        + '<td class="num">'+esc(fmtUsdFull(vn.total_usd))+'</td>'
+        + '<td class="num">'+esc(vn.n_positions_total==null?'—':fmtNum(vn.n_positions_total))+'</td>'
+        + '<td class="num">'+esc(vn.notional_total==null?'—':fmtUsdFull(vn.notional_total))+'</td>'
+        + '<td class="num">'+(vn.total_usd?'100.0%':'—')+'</td></tr>';
+  html += '</tbody></table></div>';
+
+  var notes = [];
+  if((vn.zero_venues||[]).length){
+    notes.push('另 '+vn.zero_venues.length+' 個已查詢的 builder dex 淨值與持倉皆為 0：'
+               + esc(vn.zero_venues.join('、')));
+  }
+  if(vn.spot_estimated){
+    notes.push('現貨估值：USDC 類 1:1；其他 token 以 entryNtl 成本基礎粗估，故為估算值。');
+  }
+  if(vn.diagnostic_date){
+    notes.push('現貨與名目欄位來自診斷資料（週期性產物），診斷資料日期：<b>'
+               + esc(vn.diagnostic_date)+'</b>。');
+  }
+  if(vn.total_usd_diagnostic!=null && vn.total_usd!=null
+     && Math.abs(vn.total_usd_diagnostic-vn.total_usd) > 1){
+    notes.push('合計為表內各列之和；診斷資料同期合計 '+esc(fmtUsdFull(vn.total_usd_diagnostic))
+               + '（兩者取樣時點不同，差異屬預期）。');
+  }
+  if(notes.length) html += '<div class="note">'+notes.join('<br>')+'</div>';
+  return html;
+}
+
+/* ── 資金流動（跨層轉出／真外轉／最後成交距今）─────────────
+   措辭精確：跨層轉出＝HyperCore → HyperEVM 系統地址，資金仍屬同一擁有者，
+   不是轉給第三方；「真外轉」才是轉到他人地址。 */
+function renderFlows(fl){
+  if(!fl || !fl.available) return '';
+  var html = '<h3>資金流動（近 '+esc(fl.window_days==null?'—':fl.window_days)+' 天帳本）</h3>';
+  var items = [];
+  items.push('<b>跨層轉出</b>（HyperCore → HyperEVM 系統地址，<u>資金仍屬同一擁有者</u>，'
+    + '非轉給第三方）：'+esc(fmtUsdFull(fl.cross_layer_usd))
+    + '，共 '+esc(fmtNum(fl.cross_layer_n))+' 筆');
+  items.push('<b>真外轉</b>（轉到他人地址，資金真正離開此擁有者）：'
+    + esc(fmtUsdFull(fl.external_out_usd))
+    + '，共 '+esc(fmtNum(fl.external_out_n))+' 筆');
+  items.push('<b>最後成交距今</b>：'
+    + esc(fl.days_since_last_fill==null ? '—' : fl.days_since_last_fill.toFixed(1)+' 天')
+    + (fl.last_fill_iso ? '（'+esc(String(fl.last_fill_iso).replace('T',' ').slice(0,16))+' UTC）' : '')
+    + (fl.n_fills_7d==null ? '' : '・近 7 日成交 '+esc(fmtNum(fl.n_fills_7d))+' 筆'));
+  if(fl.fills_non_native_share!=null){
+    items.push('<b>成交戰場分布</b>：非原生 '+esc(fmtNum(fl.fills_non_native))+'／'
+      + esc(fmtNum(fl.fills_total))+' 筆（'+esc(fmtPct(fl.fills_non_native_share,0))+'）');
+  }
+  html += '<ul class="small" style="margin:8px 0 0;padding-left:18px">'
+        + items.map(function(s){ return '<li style="margin:2px 0">'+s+'</li>'; }).join('')
+        + '</ul>';
+  var tail = [];
+  if(fl.verdict) tail.push('診斷裁決：'+esc(fl.verdict));
+  tail.push('診斷資料日期：<b>'+esc(fl.date||'—')+'</b>（診斷為週期性產物，非每日更新）');
+  html += '<div class="note">'+tail.join('・')+'</div>';
+  return html;
+}
+
+/* ── 部位回合聚合（依場所勝率/賠率，fills_history.py 每日累積）───
+   逐筆算勝率會被「一次平倉拆成幾十筆部分成交」污染成假數字（同一回合的部分
+   成交符號全同，曾算出 100%/0% 這種無意義數字）；這裡顯示的是用 startPosition
+   追蹤 flat→flat 真實回合算出的勝率/賠率，樣本量隨每日累積增加。
+   賠率＝平均賺÷平均虧；worst_loss_share_of_profit 高代表曾經歷過大虧。 */
+function renderRoundTrips(fh){
+  if(!fh || !fh.available) return '';
+  var html = '<h3>部位回合表現（依場所・每日成交歷史累積）</h3>';
+  html += '<div class="small">樣本：'+esc(fmtNum(fh.n_fills_total))+' 筆成交・跨度 '
+        + esc(fh.span_days==null?'—':fh.span_days.toFixed(1))+' 天（'
+        + esc(fh.earliest_fill||'—')+' ～ '+esc(fh.latest_fill||'—')+'）</div>';
+  if(fh.is_high_frequency){
+    html += '<div class="callout"><b>⚠︎ 高頻／做市型錢包</b>——'
+      + '成交速率遠超一般大戶，保留期已降為 '+esc(fh.retention_days)+' 天'
+      + '（只夠近期監控，回合統計不具長期分析價值，勝率/賠率僅供參考）。</div>';
+  }
+  function row(name, g){
+    if(!g) return '';
+    var wr = fmtPct(g.win_rate);
+    var payoff = g.payoff_ratio==null ? '—' : g.payoff_ratio.toFixed(2);
+    var pf = g.profit_factor==null ? '—' : (g.profit_factor>=999?'∞':g.profit_factor.toFixed(2));
+    var netUp = (g.net_pnl||0)>=0;
+    return '<tr><td>'+esc(name)+'</td>'
+      + '<td class="num">'+esc(fmtNum(g.n_round_trips))+'</td>'
+      + '<td class="num">'+esc(wr)+'</td>'
+      + '<td class="num">'+esc(payoff)+'</td>'
+      + '<td class="num">'+esc(pf)+'</td>'
+      + '<td class="num" style="color:var(--'+(netUp?'pos':'neg')+'-text)">'
+        + esc(signedUsd(g.net_pnl))+'</td>'
+      + '<td class="num">'+esc(fmtNum(g.n_open_positions))+'（'+esc(signedUsd(g.open_positions_realized_pnl))+'）</td>'
+      + '<td class="num">'+esc(signedUsd(g.carry_in_pnl))+'</td></tr>';
+  }
+  html += '<div class="table-scroll"><table><thead><tr>'
+        + '<th>場所</th><th class="num">回合數</th><th class="num">勝率</th>'
+        + '<th class="num">賠率</th><th class="num">獲利因子</th>'
+        + '<th class="num">淨損益（回合）</th><th class="num">未平倉（已實現）</th>'
+        + '<th class="num">carry-in</th></tr></thead><tbody>';
+  var byDex = fh.by_dex || {};
+  var order = Object.keys(byDex).sort(function(a,b){
+    if(a==='native') return -1; if(b==='native') return 1;
+    return (byDex[b].n_round_trips||0) - (byDex[a].n_round_trips||0);
+  });
+  order.forEach(function(dex){
+    html += row(dex==='native' ? '原生永續' : 'builder dex '+dex, byDex[dex]);
+  });
+  html += row('全體', fh.overall);
+  html += '</tbody></table></div>';
+  html += '<div class="note">回合＝用 startPosition 追蹤的 flat→flat 完整交易（非逐筆），'
+        + '賠率＝平均賺÷平均虧（越高越好，＜1 代表贏的沒有顯著大於輸的）；'
+        + 'carry-in＝資料視窗開始時已有倉、起點成本不明的損益，不計入回合統計但仍記入對帳。</div>';
+  return html;
+}
+
+/* ── Polymarket 追蹤（旗艦錢包深度檢視） ────────────────────── */
+function renderPolyFollowability(po){
+  if(!po || !po.available) return '';
+  var html = '<h3>Polymarket 追蹤（旗艦錢包深度檢視）</h3>';
+  html += '<div class="small">'+esc(po.label)+'（分類：'+esc(po.classification)+'）・'
+        + esc(po.snapshot_date)+' 快照</div>';
+  html += '<div class="table-scroll"><table><tbody>'
+        + '<tr><td>總 PnL</td><td class="num">'+esc(signedUsd(po.total_pnl))+'</td></tr>'
+        + '<tr><td>近 30 天 PnL</td><td class="num">'+esc(signedUsd(po.recent_30d_pnl))+'</td></tr>'
+        + '<tr><td>最佳月份 PnL</td><td class="num">'+esc(signedUsd(po.best_month_pnl))+'</td></tr>'
+        + '<tr><td>正月比率</td><td class="num">'+esc(fmtPct(po.positive_month_ratio))+'</td></tr>'
+        + '<tr><td>最大回撤</td><td class="num">'+esc(fmtPct(po.max_drawdown_pct))+'</td></tr>'
+        + '<tr><td>活躍月數／活動跨度</td><td class="num">'+esc(po.active_months)+' 個月・'
+          + esc(po.span_days==null?'—':po.span_days.toFixed(0))+' 天</td></tr>'
+        + '<tr><td>成交筆數／估計頻率</td><td class="num">'+esc(fmtNum(po.n_trades))+' 筆・約 '
+          + esc(fmtNum(po.trades_per_month))+' 筆/月'
+          + (po.activity_truncated ? '（⚠︎ 頻率為下限估計，activity 抓取已截斷）' : '')
+          + '</td></tr>'
+        + '</tbody></table></div>';
+  if(po.classifier_reasons && po.classifier_reasons.length){
+    html += '<div class="note">分類理由：'+po.classifier_reasons.map(function(r){ return esc(r); }).join('・')+'</div>';
+  }
+  if(po.top_category){
+    html += '<div class="note">主類別（不穩定，僅供參考）：'+esc(po.top_category)+' '
+          + esc(fmtPct(po.top_category_share,0))
+          + '——賽事常用隊名而非聯賽關鍵字命名，分類器不同快照日會漏抓，同一批交易曾被歸到不同類別，不是穩定統計量。</div>';
+  }
+  var fw = po.followability;
+  if(fw && fw.reasons && fw.reasons.length){
+    html += '<div class="callout"><b>可跟性評估：'
+          + (fw.verdict==='not_followable' ? '不建議跟單' : esc(fw.verdict)) + '</b>'
+          + '<ul style="margin:6px 0 0 18px;padding:0">'
+          + fw.reasons.map(function(r){ return '<li>'+esc(r)+'</li>'; }).join('')
+          + '</ul></div>';
+  }
+  html += '<div class="small">影子持續採樣：偵測延遲中位 '
+        + esc(po.lag_median==null?'—':po.lag_median.toFixed(1))+'s／p90 '
+        + esc(po.lag_p90==null?'—':po.lag_p90.toFixed(1))+'s、最佳價可成交率 '
+        + esc(fmtPct(po.fillable_ratio,0))+'（$50 固定額）。watchlist 共 '
+        + esc(po.watchlist_total)+' 錢包、active '+esc(po.watchlist_active)+' 個。</div>';
+  return html;
+}
+
+/* ── 月度 PnL 直條圖（純 SVG，正上負下、零基線） ─────────── */
+function renderMonthly(chartId, tipId, tableId, monthly){
+  var box = document.getElementById(chartId);
+  var tip = document.getElementById(tipId);
+  var keys = Object.keys(monthly).sort();
+  if(!keys.length){ box.textContent = '無月度數據'; return; }
+  var vals = keys.map(function(k){ return monthly[k]; });
+  var maxV = Math.max.apply(null, vals.concat([0]));
+  var minV = Math.min.apply(null, vals.concat([0]));
+  var padL=56, padR=10, padT=16, padB=34, slot=32, barW=22;
+  var W = padL + keys.length*slot + padR, H = 232, plotH = H-padT-padB;
+  var span = (maxV-minV)||1;
+  function y(v){ return padT + (maxV-v)/span*plotH; }
+  var y0 = y(0);
+  /* nice tick step */
+  var rawStep = span/4, mag = Math.pow(10, Math.floor(Math.log(rawStep)/Math.LN10));
+  var step = [1,2,5,10].map(function(x){return x*mag;}).filter(function(s){return s>=rawStep;})[0] || mag*10;
+  var ticks=[]; for(var t=Math.ceil(minV/step)*step; t<=maxV+step*0.001; t+=step) ticks.push(t);
+  var iMax = vals.indexOf(Math.max.apply(null,vals));
+  var iMin = vals.indexOf(Math.min.apply(null,vals));
+  var s = '<svg viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'" role="img" aria-label="月度 PnL 直條圖">';
+  ticks.forEach(function(tv){
+    var ty = y(tv);
+    s += '<line x1="'+padL+'" y1="'+ty+'" x2="'+(W-padR)+'" y2="'+ty+'" stroke="var(--grid)" stroke-width="1"/>';
+    s += '<text x="'+(padL-6)+'" y="'+(ty+3)+'" text-anchor="end" font-size="10" fill="var(--muted)">'
+       + esc(fmtUsd(tv,1))+'</text>';
+  });
+  /* zero baseline（軸色，較格線深一階） */
+  s += '<line x1="'+padL+'" y1="'+y0+'" x2="'+(W-padR)+'" y2="'+y0+'" stroke="var(--axis)" stroke-width="1"/>';
+  function barPath(x,v){
+    var yv=y(v), up=v>=0, h=Math.abs(yv-y0), r=Math.min(4,h);
+    if(h<0.5){ yv = y0 + (up?-0.5:0.5); h=0.5; r=0.5; }
+    if(up) return 'M'+x+','+y0+' L'+x+','+(yv+r)+' Q'+x+','+yv+' '+(x+r)+','+yv
+      +' L'+(x+barW-r)+','+yv+' Q'+(x+barW)+','+yv+' '+(x+barW)+','+(yv+r)+' L'+(x+barW)+','+y0+' Z';
+    return 'M'+x+','+y0+' L'+x+','+(yv-r)+' Q'+x+','+yv+' '+(x+r)+','+yv
+      +' L'+(x+barW-r)+','+yv+' Q'+(x+barW)+','+yv+' '+(x+barW)+','+(yv-r)+' L'+(x+barW)+','+y0+' Z';
+  }
+  keys.forEach(function(k,i){
+    var v=vals[i], x=padL+i*slot+(slot-barW)/2;
+    s += '<path d="'+barPath(x,v)+'" fill="var(--'+(v>=0?'pos':'neg')+')" data-i="'+i+'"/>';
+    /* 選擇性直接標示：最佳月與最差月 */
+    if(i===iMax || i===iMin){
+      var ly = v>=0 ? y(v)-5 : y(v)+12;
+      s += '<text x="'+(x+barW/2)+'" y="'+ly+'" text-anchor="middle" font-size="10" fill="var(--ink2)">'
+         + esc(fmtUsd(v,1))+'</text>';
+    }
+    s += '<text x="'+(x+barW/2)+'" y="'+(H-8)+'" text-anchor="middle" font-size="9" fill="var(--muted)">'
+       + esc(k.slice(5))+'</text>';
+    /* hover 命中區（比 mark 大） */
+    s += '<rect x="'+(padL+i*slot)+'" y="'+padT+'" width="'+slot+'" height="'+plotH
+       + '" fill="transparent" data-hit="'+i+'"/>';
+  });
+  s += '</svg>';
+  box.innerHTML = s;
+  var svg = box.querySelector('svg');
+  svg.addEventListener('mousemove', function(ev){
+    var t = ev.target, i = t.getAttribute('data-hit');
+    if(i==null){ tip.style.display='none'; return; }
+    i = +i;
+    tip.style.display='block';
+    tip.innerHTML = '<b>'+esc(keys[i])+'</b><br>'+esc(signedUsd(vals[i]))+'（'+esc(fmtUsdFull(vals[i]))+'）';
+    var host = box.parentNode.getBoundingClientRect();
+    tip.style.left = Math.min(ev.clientX-host.left+12, host.width-140)+'px';
+    tip.style.top  = (ev.clientY-host.top-40)+'px';
+  });
+  svg.addEventListener('mouseleave', function(){ tip.style.display='none'; });
+  /* 數據表 fallback */
+  var tb = document.getElementById(tableId);
+  if(tb){
+    var rows = keys.map(function(k,i){
+      return '<tr><td>'+esc(k)+'</td><td class="num">'+esc(fmtUsdFull(vals[i]))+'</td></tr>'; }).join('');
+    tb.innerHTML = '<table><thead><tr><th>月份</th><th class="num">PnL</th></tr></thead><tbody>'+rows+'</tbody></table>';
+  }
+}
+
+/* ── §2/§3 漏斗數據區 ────────────────────────────────────── */
+/* 風險欄（us-funnel 風險分級；顏色沿用頁面 semantic 色 token）。
+   舊數據無 risk 欄 → 顯示「—」；data_gap（beta/市值任一缺數據，保守計分）→ 加 *。 */
+var RISK_LABELS = {high:['高','var(--neg-text)'], medium:['中','var(--st-warn)'],
+                   low:['低','var(--pos-text)']};
+function riskCell(c){
+  var r = c && c.risk;
+  if(!r || !r.level) return '<td>—</td>';
+  var m = RISK_LABELS[r.level];
+  if(!m) return '<td>'+esc(r.level)+'</td>';
+  var tip = '市值帶 '+(r.mcap_band||'—')+'・beta '+(r.beta==null?'—':r.beta)
+          + (r.data_gap ? '・數據不足，保守計分' : '');
+  return '<td style="color:'+m[1]+';font-weight:600" title="'+esc(tip)+'">'
+       + m[0]+(r.data_gap?'*':'')+'</td>';
+}
+/* 劃分規則備註（須與 us-funnel config.py「風險分級」節一致） */
+function riskNote(){
+  function tbl(title, rows){
+    var h = '<table style="width:auto"><thead><tr><th>'+title
+          + '</th><th class="num">檔分</th></tr></thead><tbody>';
+    rows.forEach(function(r){
+      h += '<tr><td>'+r[0]+'</td><td class="num">'+r[1]+'</td></tr>'; });
+    return h + '</tbody></table>';
+  }
+  return '<div class="note" style="margin-top:10px"><b>風險分級劃分方法（beta × 市值雙維度）</b>'
+    + '<div style="display:flex;gap:28px;flex-wrap:wrap;margin-top:6px">'
+    + tbl('市值', [['&lt;$300M（micro）','3'],['$300M–2B（small）','2'],
+                   ['$2B–10B（mid）','1'],['&gt;$10B（large）','0'],['無數據','3（保守）']])
+    + tbl('Beta（對 SPY 近 1 年日報酬 OLS）',
+          [['&gt;1.3','2'],['0.8–1.3','1'],['&lt;0.8','0'],['無數據','2（保守）']])
+    + '</div>'
+    + '<div style="margin-top:6px">兩檔分加總：≥4 →'
+    + ' <span style="color:var(--neg-text);font-weight:600">高</span>、2–3 →'
+    + ' <span style="color:var(--st-warn);font-weight:600">中</span>、≤1 →'
+    + ' <span style="color:var(--pos-text);font-weight:600">低</span>。'
+    + '數據不足的維度一律保守計分（偏向歸「高」）並在風險欄加 <b>*</b>。'
+    + '免責：風險分級是價格波動（beta）與規模（市值）的代理指標，非基本面/違約風險評估。</div></div>';
+}
+function renderFunnel(mountId, f, marketName, withRisk){
+  var el = document.getElementById(mountId);
+  var html = '<h3>管線即時數據</h3>';
+  if(!f || !f.available){
+    el.innerHTML = html + placeholderHTML((f&&f.placeholder)||'管線建置中——資料就緒後本區塊自動出現。');
+    return;
+  }
+  var fs = f.funnel_stats || {};
+  var stages = [
+    ['raw_filings','原始申報','--f1'],
+    ['qualified_events','資格事件','--f2'],
+    ['post_veto','否決後','--f3'],
+    ['final_candidates','最終候選','--f4']];
+  var known = stages.filter(function(s){ return fs[s[0]]!=null; });
+  if(known.length){
+    var maxC = Math.max.apply(null, known.map(function(s){return fs[s[0]];}).concat([1]));
+    html += '<div class="small">最後掃描：'+esc(String(f.generated_at||'—').replace('T',' '))+'</div><div class="fbars">';
+    stages.forEach(function(sg,idx){
+      var c = fs[sg[0]];
+      var w = c==null ? 0 : Math.max(100*c/maxC, 0.8);
+      var prev = idx>0 ? fs[stages[idx-1][0]] : null;
+      var conv = (c!=null && prev) ? '（'+(100*c/prev).toFixed(0)+'%）' : '';
+      html += '<div class="fb-label">'+esc(sg[1])+'</div>'
+        + '<div class="fb-track"><div class="fb-bar" style="width:'+w+'%;background:var('+sg[2]+')"></div></div>'
+        + '<div class="fb-count">'+esc(fmtNum(c))+' '+conv+'</div>';
+    });
+    html += '</div>';
+  }
+  /* 最新候選表 */
+  var cands = f.candidates || [];
+  html += '<h3>最新候選'+(cands.length?'（前 '+cands.length+' 檔）':'')+'</h3>';
+  if(cands.length){
+    html += '<div class="table-scroll"><table><thead><tr>'
+      + '<th>代號</th><th>公司</th><th class="num">評分</th>'
+      + (withRisk ? '<th>風險</th>' : '')
+      + '<th>首次申報日</th><th class="num">參考進場價</th>'
+      + '</tr></thead><tbody>';
+    cands.forEach(function(c){
+      html += '<tr><td>'+esc(c.ticker)+'</td><td>'+esc(c.company)+'</td>'
+        + '<td class="num">'+esc(c.score)+'</td>'
+        + (withRisk ? riskCell(c) : '')
+        + '<td>'+esc(c.first_filing_date)+'</td>'
+        + '<td class="num">'+esc(c.entry_price_ref)+'</td></tr>';
+    });
+    html += '</tbody></table></div>';
+  } else {
+    html += '<div class="small" style="color:var(--muted)">本次掃描無最終候選。</div>';
+  }
+  if(withRisk) html += riskNote();
+  /* 前瞻表現表 */
+  html += '<h3>前瞻表現追蹤</h3>';
+  var pos = (f.performance && f.performance.positions) || [];
+  if(pos.length){
+    html += '<div class="small">更新：'+esc((f.performance&&f.performance.updated_at)||'—')+'</div>';
+    html += '<div class="table-scroll"><table><thead><tr>'
+      + '<th>代號</th><th>訊號日</th><th class="num">參考進場</th><th class="num">現價</th>'
+      + '<th class="num">1w</th><th class="num">1m</th><th class="num">3m</th><th class="num">6m</th><th class="num">12m</th><th>狀態</th>'
+      + '</tr></thead><tbody>';
+    pos.forEach(function(p){
+      var r = p.returns || {};
+      function rc(v){ if(v==null||isNaN(v)) return '<td class="num">—</td>';
+        return '<td class="num" style="color:var(--'+(v>=0?'pos':'neg')+'-text)">'+esc(fmtRet(v))+'</td>'; }
+      html += '<tr><td>'+esc(p.ticker)+'</td><td>'+esc(p.signal_date)+'</td>'
+        + '<td class="num">'+esc(p.entry_price_ref)+'</td><td class="num">'+esc(p.current_price)+'</td>'
+        + rc(r['1w'])+rc(r['1m'])+rc(r['3m'])+rc(r['6m'])+rc(r['12m'])
+        + '<td>'+esc(p.status)+'</td></tr>';
+    });
+    html += '</tbody></table></div>';
+  } else {
+    html += '<div class="small" style="color:var(--muted)">累積中——首批候選進場後自動回填。</div>';
+  }
+  el.innerHTML = html;
+}
+renderFunnel('us-data', D.us_funnel, '美股', true);
+renderFunnel('tw-data', D.tw_funnel, '台股', false);
+
+/* ── §4 系統狀態板 ───────────────────────────────────────── */
+(function(){
+  var tb = document.querySelector('#status-table tbody');
+  var rows = '';
+  (D.pipelines||[]).forEach(function(p){
+    var ts = null;
+    if(p.ts){ ts = p.precision==='date' ? Date.parse(p.ts+'T23:59:00Z') : Date.parse(p.ts); }
+    var ageH = ts==null ? null : (Date.now()-ts)/3600000;
+    var cls, label;
+    if(ageH==null){ cls='st-miss'; label = p.missing_label || '缺檔（建置中）'; }
+    else if(ageH<48){ cls='st-good'; label='正常'; }
+    else if(ageH<96){ cls='st-warn'; label='遲滯'; }
+    else { cls='st-crit'; label='停擺'; }
+    if(cls==='st-miss') cls += ' st-crit-text';
+    var ageTxt;
+    if(ageH==null){ ageTxt='—'; }
+    else if(p.precision==='date'){
+      var days = Math.floor((Date.now()-Date.parse(p.ts+'T00:00:00Z'))/86400000);
+      ageTxt = days<=0 ? '同日' : days+' 天';
+    }
+    else { ageTxt = ageH<1 ? Math.max(0,Math.round(ageH*60))+' 分鐘' :
+           (ageH<48 ? ageH.toFixed(1)+' 小時' : (ageH/24).toFixed(1)+' 天'); }
+    var tsTxt = p.ts ? (p.precision==='date' ? p.ts+'（日期精度）' :
+                 new Date(ts).toISOString().replace('T',' ').slice(0,16)+' UTC') : '—';
+    rows += '<tr><td><b>'+esc(p.name)+'</b></td><td class="small">'+esc(p.desc)+'</td>'
+      + '<td class="small">'+esc(p.schedule)+'</td><td class="small mono">'+esc(tsTxt)+'</td>'
+      + '<td class="small mono">'+esc(ageTxt)+'</td>'
+      + '<td class="'+cls+'"><span class="dot"></span><span class="st-label">'+esc(label)+'</span></td></tr>';
+  });
+  tb.innerHTML = rows;
+})();
+</script>
+</body>
+</html>
